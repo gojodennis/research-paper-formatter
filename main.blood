@@ -1,0 +1,187 @@
+namespace paperkit
+
+@derive(std.Json)
+priv struct Plan {
+    blocks: Vec<Vec<str>> = []
+    errors: Vec<str> = []
+}
+
+priv fn check_numbers(mut p: Plan, src: str, count: u64) {
+    let chunks = src.split("[")
+    for i in 1..chunks.len() {
+        let part = chunks[i].split("]")
+        if part.len() < 2 { continue }
+        let cleaned = part[0].replace("–", ",").replace("-", ",")
+        for item in cleaned.split(",") {
+            let n = std.num.parse_u64(item.trim()) catch {
+                std.Malformed { .. } => { continue }
+                std.Overflow { .. } => { continue }
+            }
+            if n == 0 || n > count { p.errors.push("missing reference $n") }
+        }
+    }
+}
+
+priv fn parse(src: str) -> Plan {
+    let p = Plan {}
+    let title = false
+    let summary = false
+    let refs = false
+    let empty = false
+    let sub: u64 = 0
+    let ch: u64 = 0
+    let count: u64 = 0
+    let line: u64 = 0
+    for raw in src.lines() {
+        line += 1
+        let s = raw.trim()
+        if s.is_empty() { continue }
+        let kind = "body"
+        let text: str = s.clone()
+        if s.starts_with("# ") {
+            if !p.blocks.is_empty() { p.errors.push("L$line misplaced title") }
+            title = true
+            kind = "title"
+            text = s[2..s.len()].clone()
+        } else if s.starts_with("## ") || s.starts_with("### ") {
+            if empty && !(s.starts_with("### ") && sub == 0 && ch > 0) {
+                p.errors.push("L$line previous section empty")
+            }
+            empty = true
+            if refs { p.errors.push("L$line references must be last") }
+            if s.starts_with("### ") {
+                if ch == 0 { p.errors.push("L$line misplaced subsection") }
+                sub += 1
+                kind = "sub"
+                let label: str = s[4..s.len()]
+                text = "$ch.$sub $label"
+            } else if s == "## Abstract" {
+                if summary || ch > 0 { p.errors.push("L$line misplaced abstract") }
+                summary = true
+                kind = "abstract"
+                text = "Abstract"
+            } else if s == "## References" {
+                refs = true
+                kind = "refs"
+                text = "References"
+            } else {
+                ch += 1
+                sub = 0
+                kind = "chapter"
+                let label: str = s[3..s.len()]
+                text = "$ch. $label"
+            }
+        } else if s.starts_with("Author: ") || s.starts_with("Date: ") || s.starts_with("Keywords: ") {
+            kind = "meta"
+        } else {
+            empty = false
+            if refs {
+                count += 1
+                kind = "ref"
+                if !s.starts_with("[$count] ") { p.errors.push("L$line expected reference $count") }
+            }
+            if s.contains("[TODO]") { p.errors.push("L$line unfinished") }
+        }
+        p.blocks.push([kind.clone(), text.clone()])
+    }
+    if !title { p.errors.push("missing title") }
+    if !summary { p.errors.push("missing abstract") }
+    if ch == 0 { p.errors.push("missing chapters") }
+    if count == 0 { p.errors.push("missing references") }
+    if empty { p.errors.push("empty last section") }
+    check_numbers(mut p, src, count)
+    p
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let a = std.os.args()
+    let verb = a.get_cloned(0) ?? "help"
+    let quiet = a.contains("--quiet")
+    let ai = a.contains("--ai")
+    let args: Vec<str> = []
+    for x in a { if x != "--ai" && x != "--quiet" { args.push(x.clone()) } }
+    if verb == "help" || verb == "--help" {
+        std.sys.Stdio.write_out("paperkit 0.1 | init DIR | guide | check DIR | build DIR [profile.json] [both|docx|pdf] | --ai --quiet\n")?
+        return 0
+    }
+    if verb == "guide" {
+        std.sys.Stdio.write_out("paper.md: # Title, Author: name, Date: date, ## Abstract, Keywords: terms, ## Chapters, ### Subsections, ## References, [1] source. One paragraph per line. Separate evidence from proposals.\n")?
+        return 0
+    }
+    if args.len() < 2 || (verb != "check" && verb != "build" && verb != "init") {
+        std.sys.Stdio.write_out("use paperkit help\n")?
+        return 2
+    }
+    let dir = args[1].clone()
+    if dir.trim().is_empty() {
+        std.sys.Stdio.write_out("project directory required\n")?
+        return 2
+    }
+    let file = "$dir/paper.md"
+    if verb == "init" {
+        if std.sys.Fs.exists(file)? {
+            std.sys.Stdio.write_out("paper.md exists\n")?
+            return 2
+        }
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(file, "# Research title\n## Abstract\n[TODO]\n## Introduction\n[TODO]\n## Background\n[TODO]\n## Review Methods\n[TODO]\n## Synthesis\n[TODO]\n## Research Gaps\n[TODO]\n## Discussion\n[TODO]\n## Conclusion\n[TODO]\n## References\n[1] [TODO]\n")?
+    } else {
+        if !std.sys.Fs.exists(file)? {
+            std.sys.Stdio.write_out("missing paper.md\n")?
+            return 2
+        }
+        let plan = parse(std.sys.Fs.read_text(file)?)
+        if !plan.errors.is_empty() {
+            std.sys.Stdio.write_out(std.json.encode(plan.errors))?
+            return 1
+        }
+        if verb == "build" {
+            let fmt = args.get_cloned(3) ?? "both"
+            let profile = args.get_cloned(2) ?? "personal.json"
+            let path = "$dir/paper.plan.json"
+            std.sys.write_text(path, std.json.encode(plan))?
+            let cmd = std.sys.command("python.exe")
+            std.sys.arg(mut cmd, "render.py")
+            std.sys.arg(mut cmd, path)
+            std.sys.arg(mut cmd, profile)
+            std.sys.arg(mut cmd, fmt)
+            let out = std.sys.Process.run(cmd) catch {
+                std.sys.Nonzero { output } => {
+                    std.sys.Stdio.eprintln(output.stderr)
+                    return 1
+                }
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("cannot start python.exe")
+                    return 2
+                }
+            }
+            if !quiet {
+                if ai { std.sys.Stdio.write_out(out.stdout)? }
+                else { std.sys.Stdio.write_out("Built manuscript in $dir/output\n")? }
+            }
+            return 0
+        }
+    }
+    if !quiet {
+        if ai { std.sys.Stdio.write_out("{\"ok\":true}\n")? }
+        else { std.sys.Stdio.write_out("$verb succeeded for $file\n")? }
+    }
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } { run()? }
+}
+
+test "number chapters and reject unfinished references" {
+    let p = parse("# Test\n## Abstract\nA\n## Intro\nB\n### More\nC\n## References\n[1] Ref")
+    assert p.errors.is_empty()
+    assert p.blocks[5][1] == "1.1 More"
+    assert !parse("# Test\n## Abstract\n## Intro\n[TODO]\n## References\n[3] Ref").errors.is_empty()
+}
+
+test "numeric citation ranges must resolve" {
+    let src = "# Paper\n## Abstract\nSummary\n## Chapter\n### Topic\nSee [1, 2–3].\n## References\n[1] A\n[2] B"
+    assert parse(src).errors.len() == 1
+    assert parse("$src\n[3] C").errors.is_empty()
+}
