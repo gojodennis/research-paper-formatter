@@ -101,7 +101,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proc
     let args: Vec<str> = []
     for x in a { if x != "--ai" && x != "--quiet" { args.push(x.clone()) } }
     if verb == "help" || verb == "--help" {
-        std.sys.Stdio.write_out("paperkit 0.1 | init DIR | guide | check DIR | build DIR [profile.json] [both|docx|pdf] | --ai --quiet\n")?
+        std.sys.Stdio.write_out("Research Paper Formatter 0.1 | paperkit.exe | init DIR | guide | check DIR | build DIR [profile.json] [both|docx|pdf] | --ai --quiet\n")?
         return 0
     }
     if verb == "guide" {

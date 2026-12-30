@@ -10,7 +10,7 @@ Write each paragraph on one line. Keep a blank line between paragraphs for reada
 
 ### Organizing headings
 
-PaperKit uses a small subset of Markdown. The CommonMark specification describes the broader heading syntax [1].
+Research Paper Formatter uses a small subset of Markdown. The CommonMark specification describes the broader heading syntax [1].
 
 ## Checking the output
 
